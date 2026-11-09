@@ -1412,6 +1412,16 @@
 
 
 /* Release archive and online analyzer */
+
+.release-category{margin-top:38px}
+.release-category-head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin-bottom:20px;border-bottom:1px solid #e5d2bd;padding-bottom:18px}
+.release-category-head h3{font-size:clamp(25px,3.6vw,35px);color:#2c1c0e;margin-bottom:3px}
+.release-category-head p{color:var(--muted);font-size:14px}
+.release-category-count{font-size:12px;white-space:nowrap;color:#986129;font-weight:700}
+.release-category.updates .archive-card{border-left:4px solid #d88b24}
+.archive-badge.update{background:#f5e7ff;color:#6c3c89}
+@media(max-width:620px){.release-category-head{align-items:flex-start;flex-direction:column;gap:6px}}
+
 .releases-section{padding-top:75px;background:linear-gradient(180deg,#fffdf9,#fff4e7)}
 .release-toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:24px}
 .release-toolbar label{font-weight:700;color:#60452c}
@@ -2322,11 +2332,11 @@
 
 <section id="releases" class="releases-section">
  <div class="container">
-  <div class="section-header reveal"><div class="section-tag">Version archive</div><h2>Every release. One place.</h2><p>Live releases from GitHub, with direct download links for every available asset. Updated whenever you visit.</p></div>
-  <div class="release-toolbar"><label for="releaseSearch">Find a release</label><input id="releaseSearch" type="search" placeholder="Search version, notes or filename…" aria-label="Search releases"><span id="releaseCount" aria-live="polite">Loading releases…</span><button id="refreshReleases" type="button">↻ Refresh</button></div>
-  <div id="releaseGrid" class="release-grid" aria-live="polite"><div class="archive-empty">Loading the latest releases from GitHub…</div></div>
-  <div id="releaseMore" class="release-more" hidden><button type="button" id="showMoreReleases" class="btn btn-secondary">Show more releases</button></div>
-  <p class="release-disclaimer">Releases are loaded from the public GitHub API. If GitHub is unavailable or rate-limited, you can still <a href="https://github.com/Lantern-Chess/Lantern/releases" target="_blank" rel="noopener noreferrer">browse on GitHub</a>.</p>
+  <div class="section-header reveal"><div class="section-tag">Downloads &amp; changes</div><h2>Full releases and updates.</h2><p>Major engine versions and smaller NNUE or tuning updates, automatically organized from GitHub Releases.</p></div>
+  <div class="release-toolbar"><label for="releaseSearch">Search downloads</label><input id="releaseSearch" type="search" placeholder="Search versions, NNUE networks, release notes…" aria-label="Search full releases and updates"><span id="releaseCount" aria-live="polite">Loading releases…</span><button id="refreshReleases" type="button">↻ Refresh</button></div>
+  <div class="release-category" id="full-releases"><div class="release-category-head"><div><h3>Full Releases</h3><p>Complete Windows engine builds and major new versions.</p></div><span class="release-category-count" id="fullCount">Loading…</span></div><div id="fullReleaseGrid" class="release-grid" aria-live="polite"><div class="archive-empty">Loading full releases…</div></div><div id="fullMore" class="release-more" hidden><button type="button" id="showMoreFull" class="btn btn-secondary">Show more full releases</button></div></div>
+  <div class="release-category updates" id="updates"><div class="release-category-head"><div><h3>Updates</h3><p>New NNUE networks, tuning revisions, patches, and smaller engine improvements. Check compatibility before installing.</p></div><span class="release-category-count" id="updateCount">Loading…</span></div><div id="updateReleaseGrid" class="release-grid" aria-live="polite"><div class="archive-empty">Loading updates…</div></div><div id="updateMore" class="release-more" hidden><button type="button" id="showMoreUpdates" class="btn btn-secondary">Show more updates</button></div></div>
+  <p class="release-disclaimer">To publish an update, create a normal GitHub Release with a tag beginning <code>update-</code> (for example <code>update-gen2-nnue</code>), attach the downloadable network or patch, and publish. Other tags remain Full Releases, including older versions. <a href="https://github.com/Lantern-Chess/Lantern/releases" target="_blank" rel="noopener noreferrer">View all on GitHub</a>.</p>
  </div>
 </section>
 
@@ -3013,44 +3023,51 @@
         new Date().getFullYear();
 
 
-// GitHub Releases API: public, no token or build step needed.
-// Try the official engine repository first, then the GitHub Pages repository
-// (older Lantern builds were linked from there). Never mix unrelated projects.
+// Two GitHub release types: tags beginning "update-" are Updates;
+// existing version tags are Full Releases for backward compatibility.
 const RELEASE_REPOSITORIES = ["Lantern-Chess/Lantern", "Lantern-Chess/lantern-chess.github.io"];
-const releaseGrid = document.getElementById("releaseGrid");
-const releaseCount = document.getElementById("releaseCount");
 const releaseSearch = document.getElementById("releaseSearch");
-const showMore = document.getElementById("showMoreReleases");
-const moreWrap = document.getElementById("releaseMore");
-let allReleases = [], visibleLimit = 9, activeRepo = RELEASE_REPOSITORIES[0];
+const releaseCount = document.getElementById("releaseCount");
+const refreshReleases = document.getElementById("refreshReleases");
+const releaseLists = {
+ full: {grid:document.getElementById("fullReleaseGrid"),count:document.getElementById("fullCount"),more:document.getElementById("fullMore"),button:document.getElementById("showMoreFull"),limit:9},
+ update: {grid:document.getElementById("updateReleaseGrid"),count:document.getElementById("updateCount"),more:document.getElementById("updateMore"),button:document.getElementById("showMoreUpdates"),limit:9}
+};
+let allReleases = [];
 const readableDate = value => value ? new Date(value).toLocaleDateString(undefined,{year:"numeric",month:"short",day:"numeric"}) : "Unknown date";
-const textElement = (tag, text, className) => { const el=document.createElement(tag); if(className)el.className=className;el.textContent=text;return el; };
-function makeAssetLink(asset, primary=false) {
+const textElement = (tag,text,className) => {const el=document.createElement(tag);if(className)el.className=className;el.textContent=text;return el;};
+const isUpdate = r => /^(?:update|patch|net|nnue)[-_.\/]/i.test(r.tag_name||"") || /^\s*\[(?:update|patch|nnue)\]/i.test(r.name||"");
+function makeAssetLink(asset,primary=false){
  const a=document.createElement("a");a.href=asset.browser_download_url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=asset.name;a.title="Download " + asset.name;if(primary)a.className="primary-asset";return a;
 }
-function renderReleases() {
- const term=releaseSearch.value.trim().toLowerCase();
- const filtered=allReleases.filter(r=>[r.name,r.tag_name,r.body,...(r.assets||[]).map(a=>a.name)].join(" ").toLowerCase().includes(term));
- const shown=filtered.slice(0,visibleLimit);releaseGrid.replaceChildren();
- releaseCount.textContent=`${filtered.length} of ${allReleases.length} release${allReleases.length===1?"":"s"}`;
- if(!shown.length){releaseGrid.append(textElement("div",allReleases.length?"No releases match that search.":"No published GitHub releases were found.","archive-empty"));}
- shown.forEach((r,i)=>{
-   const card=document.createElement("article");card.className="archive-card";
-   const top=document.createElement("div");top.className="archive-top";
-   top.append(textElement("span",i===0&&!term?"LATEST":r.prerelease?"PRE-RELEASE":"RELEASE","archive-badge"+(r.prerelease?" beta":"")),textElement("span",readableDate(r.published_at),"archive-date"));card.append(top);
-   card.append(textElement("h3",r.name||r.tag_name),textElement("p",r.tag_name));
-   if(r.body)card.append(textElement("p",r.body.replace(/[#*_`>\[\]]/g," ").replace(/\s+/g," ").trim().slice(0,230)+(r.body.length>230?"…":"")));
-   const links=document.createElement("div");links.className="archive-assets";
-   (r.assets||[]).forEach((asset,j)=>links.append(makeAssetLink(asset,j===0)));
-   const details=document.createElement("a");details.href=r.html_url;details.target="_blank";details.rel="noopener noreferrer";details.textContent="Release notes ↗";links.append(details);card.append(links);releaseGrid.append(card);
- });
- moreWrap.hidden=filtered.length<=visibleLimit;
+function buildReleaseCard(r,i,type){
+ const card=document.createElement("article");card.className="archive-card";
+ const top=document.createElement("div");top.className="archive-top";
+ const badge=i===0&&!releaseSearch.value.trim()?"LATEST "+(type==="update"?"UPDATE":"FULL RELEASE"):r.prerelease?"PRE-RELEASE":type==="update"?"UPDATE":"FULL RELEASE";
+ top.append(textElement("span",badge,"archive-badge"+(r.prerelease?" beta":type==="update"?" update":"")),textElement("span",readableDate(r.published_at),"archive-date"));card.append(top);
+ card.append(textElement("h3",r.name||r.tag_name),textElement("p",r.tag_name));
+ if(r.body){let summary=r.body.replace(/[#*_`>\[\]]/g," ").replace(/\s+/g," ").trim();card.append(textElement("p",summary.slice(0,230)+(summary.length>230?"…":"")));}
+ const links=document.createElement("div");links.className="archive-assets";
+ (r.assets||[]).forEach((asset,j)=>links.append(makeAssetLink(asset,j===0)));
+ const details=document.createElement("a");details.href=r.html_url;details.target="_blank";details.rel="noopener noreferrer";details.textContent="Release notes ↗";links.append(details);card.append(links);
+ return card;
+}
+function renderReleases(){
+ const term=releaseSearch.value.trim().toLowerCase();let totalMatches=0;
+ for(const type of ["full","update"]){
+  const list=releaseLists[type];const source=allReleases.filter(r=>isUpdate(r)===(type==="update"));
+  const matches=source.filter(r=>[r.name,r.tag_name,r.body,...(r.assets||[]).map(a=>a.name)].join(" ").toLowerCase().includes(term));totalMatches+=matches.length;
+  list.grid.replaceChildren();matches.slice(0,list.limit).forEach((r,i)=>list.grid.append(buildReleaseCard(r,i,type)));
+  if(!matches.length)list.grid.append(textElement("div",source.length?"No matching "+(type==="update"?"updates.":"full releases."):type==="update"?"No updates published yet. Publish an update-* release on GitHub to show it here.":"No full releases published yet.","archive-empty"));
+  list.count.textContent=matches.length+" of "+source.length;
+  list.more.hidden=matches.length<=list.limit;
+ }
+ releaseCount.textContent=totalMatches+" of "+allReleases.length+" published releases";
 }
 async function getRepoReleases(repo){
  const gathered=[];
  for(let page=1;page<=20;page++){
-  const url=`https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}`;
-  const response=await fetch(url,{headers:{Accept:"application/vnd.github+json"},cache:"no-store"});
+  const response=await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100&page=${page}`,{headers:{Accept:"application/vnd.github+json"},cache:"no-store"});
   if(!response.ok)throw new Error(`GitHub API HTTP ${response.status}`);
   const batch=await response.json();if(!Array.isArray(batch))throw new Error("Unexpected API response");
   gathered.push(...batch.filter(r=>!r.draft));if(batch.length<100)break;
@@ -3058,38 +3075,36 @@ async function getRepoReleases(repo){
  return gathered.sort((a,b)=>new Date(b.published_at||b.created_at)-new Date(a.published_at||a.created_at));
 }
 async function loadReleases(){
- const refresh=document.getElementById("refreshReleases");refresh.disabled=true;
- releaseCount.textContent="Checking GitHub…";
- releaseGrid.replaceChildren(textElement("div","Loading published releases from GitHub…","archive-empty"));
+ refreshReleases.disabled=true;releaseCount.textContent="Checking GitHub…";
+ for(const list of Object.values(releaseLists)){list.grid.replaceChildren(textElement("div","Loading GitHub releases…","archive-empty"));}
  let error=null;
  try{
   let result=[];
-  for(const repo of RELEASE_REPOSITORIES){try{const found=await getRepoReleases(repo);if(found.length){result=found;activeRepo=repo;break;}}catch(e){error=e;}}
-  allReleases=result;visibleLimit=9;renderReleases();
-  const latest=allReleases.find(r=>!r.prerelease)||allReleases[0];
+  for(const repo of RELEASE_REPOSITORIES){try{const found=await getRepoReleases(repo);if(found.length){result=found;break;}}catch(e){error=e;}}
+  allReleases=result;for(const list of Object.values(releaseLists))list.limit=9;renderReleases();
+  const latest=allReleases.find(r=>!isUpdate(r)&&!r.prerelease)||allReleases.find(r=>!isUpdate(r));
   const download=document.getElementById("mainDownload");
   if(latest){
-    document.getElementById("latestReleaseTitle").textContent=latest.name||latest.tag_name;
-    document.getElementById("latestVersion").textContent=latest.tag_name;
-    document.getElementById("releaseStatus").textContent=`Published ${readableDate(latest.published_at)} · Live from GitHub`;
-    const assets=latest.assets||[];
-    const recommended=assets.find(a=>/\.(zip|7z|exe|msi)$/i.test(a.name))||assets[0];
-    download.href=recommended?recommended.browser_download_url:latest.html_url;
-    download.textContent=recommended?"↓ Download Latest Build":"View Latest Release ↗";
+   document.getElementById("latestReleaseTitle").textContent=latest.name||latest.tag_name;
+   document.getElementById("latestVersion").textContent=latest.tag_name;
+   document.getElementById("releaseStatus").textContent=`Published ${readableDate(latest.published_at)} · Full release`;
+   const assets=latest.assets||[];const recommended=assets.find(a=>/\.(zip|7z|exe|msi)$/i.test(a.name))||assets[0];
+   download.href=recommended?recommended.browser_download_url:latest.html_url;
+   download.textContent=recommended?"↓ Download Latest Full Release":"View Latest Full Release ↗";
   }else{
-    document.getElementById("latestReleaseTitle").textContent="GitHub releases";
-    document.getElementById("latestVersion").textContent="See GitHub";
-    document.getElementById("releaseStatus").textContent=error?"GitHub API unavailable; use the Releases page.":"No published releases found yet.";
-    download.href=`https://github.com/${RELEASE_REPOSITORIES[0]}/releases`;
-    download.textContent="Browse GitHub Releases ↗";
-    if(error)releaseGrid.replaceChildren(textElement("div",`Unable to load releases (${error.message}). Open GitHub Releases instead.`,"archive-empty"));
+   document.getElementById("latestReleaseTitle").textContent="Full releases";
+   document.getElementById("latestVersion").textContent="See GitHub";
+   document.getElementById("releaseStatus").textContent=error?"GitHub API unavailable; use the Releases page.":"No full releases published yet.";
+   download.href=`https://github.com/${RELEASE_REPOSITORIES[0]}/releases`;
+   download.textContent="Browse GitHub Releases ↗";
   }
- }finally{refresh.disabled=false;}
+  if(!result.length&&error){for(const list of Object.values(releaseLists))list.grid.replaceChildren(textElement("div",`Unable to load releases (${error.message}). Browse GitHub Releases instead.`,"archive-empty"));}
+ }finally{refreshReleases.disabled=false;}
 }
-releaseSearch.addEventListener("input",()=>{visibleLimit=9;renderReleases();});
-showMore.addEventListener("click",()=>{visibleLimit+=9;renderReleases();});
-document.getElementById("refreshReleases").addEventListener("click",loadReleases);
-loadReleases().catch(e=>{releaseGrid.replaceChildren(textElement("div","GitHub release lookup failed: "+e.message,"archive-empty"));document.getElementById("refreshReleases").disabled=false;});
+releaseSearch.addEventListener("input",()=>{for(const list of Object.values(releaseLists))list.limit=9;renderReleases();});
+for(const type of ["full","update"]){const list=releaseLists[type];list.button.addEventListener("click",()=>{list.limit+=9;renderReleases();});}
+refreshReleases.addEventListener("click",()=>loadReleases().catch(e=>{releaseCount.textContent="Lookup failed: "+e.message;}));
+loadReleases().catch(e=>{releaseCount.textContent="GitHub lookup failed: "+e.message;refreshReleases.disabled=false;});
 
 </script>
 
